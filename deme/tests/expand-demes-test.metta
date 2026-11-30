@@ -420,6 +420,40 @@
 !(set-param nSubsampleDemes 0)
 !(assertEqual (cachedRunScore subsampleContext subsampleTreeB) ())
 
+;; recomputeScoresOverWholeDataset (classic subsample.cc:44) keeps the top
+;; ssNTopCandidates of a subsample deme and scores them on all rows. The deme
+;; holds made-up subset scores that rank A first. On table1 (O = A AND B, ratio
+;; 2): A is wrong on row 1, so (mkCscore -1 1 0.5 0.0 -1.5); AND A B is exact,
+;; so (mkCscore 0 2 1.0 0.0 -1.0).
+!(bind! &rescoreDeme (new-space))
+!(match &deme1 $atom (add-atom &rescoreDeme $atom))
+(= (subsetScoredInstances)
+   ((mkSInst (mkPair (mkInst (1 0)) (mkCscore 0 1 0.5 0.0 -0.5)))
+    (mkSInst (mkPair (mkInst (1 1)) (mkCscore -1 2 1.0 0.0 -2.0)))))
+
+!(set-param nSubsampleDemes 2)
+!(set-param ssNTopCandidates 1)
+!(assertEqual
+  (let* (($_ (setDemeInstances &rescoreDeme (subsetScoredInstances)))
+         ($_ (recomputeScoresOverWholeDataset (&rescoreDeme) (table1))))
+    (getDemeInstances &rescoreDeme))
+  ((mkSInst (mkPair (mkInst (1 0)) (mkCscore -1 1 0.5 0.0 -1.5)))))
+!(set-param ssNTopCandidates 2)
+!(assertEqual
+  (let* (($_ (setDemeInstances &rescoreDeme (subsetScoredInstances)))
+         ($_ (recomputeScoresOverWholeDataset (&rescoreDeme) (table1))))
+    (getDemeInstances &rescoreDeme))
+  ((mkSInst (mkPair (mkInst (1 0)) (mkCscore -1 1 0.5 0.0 -1.5)))
+   (mkSInst (mkPair (mkInst (1 1)) (mkCscore 0 2 1.0 0.0 -1.0)))))
+;; Without subsampling, and for a non-table context, the demes do not change.
+!(set-param nSubsampleDemes 0)
+!(assertEqual
+  (let* (($_ (setDemeInstances &rescoreDeme (subsetScoredInstances)))
+         ($_ (recomputeScoresOverWholeDataset (&rescoreDeme) (table1))))
+    (getDemeInstances &rescoreDeme))
+  (subsetScoredInstances))
+!(assertEqual (recomputeScoresOverWholeDataset (someDeme) (mkOptimizerContext someCtx 0)) (someDeme))
+
 ;; createDemeSpaces with row filters (deme subsampling) keeps each deme id with
 ;; its rep and its row filter, in order. A rep with no knobs is not expandable,
 ;; so its id and its filter are dropped together.

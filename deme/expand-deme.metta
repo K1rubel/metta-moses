@@ -122,6 +122,7 @@
 
 ;; Build and optimize every deme for an already selected exemplar, returning
 ;; both the optimized demes and the number of actual scorer calls they used.
+;; With deme subsampling the kept candidates are scored again on all rows.
 (= (expandSelectedExemplarCounted $exemplar $nExpansion $nDeme $context $maxScore $optimize $remainingBudget)
    (let* (
           ($_selected
@@ -130,8 +131,11 @@
                 ()))
           ($demes (createSelectedDemes $exemplar $nExpansion $nDeme $context))
           ($optimizerContext (optimizerContextFor $context $maxScore))
+          (($optimizedDemes $actualEvaluations)
+            (expandDemesCounted $demes $optimizerContext $optimize $remainingBudget))
          )
-     (expandDemesCounted $demes $optimizerContext $optimize $remainingBudget)))
+     ((recomputeScoresOverWholeDataset $optimizedDemes $optimizerContext)
+      $actualEvaluations)))
 
 ;; Diagnostics materialize each candidate once before treeSpace is cleared.
 (= (diagnosticDemeTrees $demes)
