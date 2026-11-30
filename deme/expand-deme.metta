@@ -11,14 +11,16 @@
 
 ;; Representation construction is the principal domain-specific expansion
 ;; operation. Deme IDs, budgeting, optimization, and merging remain shared.
+;; Deme subsampling applies to table problems only, so only the table arm
+;; makes the subsample deme ids.
 (= (createSelectedDemes $exemplar $nExpansion $nDeme $context)
-   (let* (
-          ($tree (getExemplarTree $exemplar))
-          ($demeIds (createDemeIds $nExpansion $nDeme))
-         )
+   (let $tree (getExemplarTree $exemplar)
      (case $context
-       (((mkActionCtx $nTrials $cpxRatio $targetScore) (createDeme $nDeme $demeIds $tree (param actions) (param perceptions)))
-        (($prune $fsAlgo $truthTableBScore $itable) (createDeme $nDeme $demeIds $tree $itable $fsAlgo $prune () (param fsScorerType)))))))
+       (((mkActionCtx $nTrials $cpxRatio $targetScore)
+         (createDeme $nDeme (createDemeIds $nExpansion $nDeme) $tree (param actions) (param perceptions)))
+        (($prune $fsAlgo $truthTableBScore $itable)
+         (createDeme $nDeme (createDemeIds $nExpansion $nDeme (nSubsampleDemesOrZero))
+                     $tree $itable $fsAlgo $prune () (param fsScorerType)))))))
 
 (= (createSelectedDemes $exemplar $nExpansion $nDeme (mkActionCtx $nTrials $cpxRatio))
    (createSelectedDemes $exemplar $nExpansion $nDeme
@@ -64,7 +66,9 @@
    $actualEvaluations)
 
 ;; Optimize one deme under its fair share of the remaining complete-run
-;; allowance. The temporary state is restored for direct optimizer callers.
+;; allowance, on the rows of its row filter (classic deme_expander::optimize_demes
+;; calls ignore_rows before each subsample deme and resets it after).
+;; The temporary state is restored for direct optimizer callers.
 (= (optimizeDemeCounted $demeSpace $optimizerContext $optimize $localLimit)
    (let* (
           ((mkRep (mkKbMap (mkDscMp $dscKbMp)) $tree)
@@ -75,7 +79,9 @@
                 (println! (GeneratedList: $generatedList))
                 ()))
           ($_setLocalLimit (change-state! &localEvalLimit $localLimit))
+          ($_setRowFilter (change-state! &rowFilter (getDemeRowFilter $demeSpace)))
           (($inst $optimizedDeme $state) (optimizeDeme $demeSpace $optimizerContext (mkInst $generatedList) $optimize))
+          ($_restoreRowFilter (change-state! &rowFilter ()))
           ($_restoreLocalLimit (change-state! &localEvalLimit -1))
          )
      ($optimizedDeme (hillStateEvaluationCount $state))))
@@ -244,6 +250,7 @@
 (= (runMoses $maxGen $maxScore $metaPop $nExpansion $nDeme $context $optimize)
    (let* (
           ($_reset (resetCandidateScoreCache))
+          ($_allRows (change-state! &rowFilter ()))
           ($_domainReset (resetDomainRunCaches $context))
           ($initialEvaluations (initialEvaluationCount $context))
          )

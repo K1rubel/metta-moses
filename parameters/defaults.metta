@@ -186,3 +186,14 @@
 !(add-atom &params (diversityExponent -1.0))
 !(add-atom &params (diversityNormalize True))
 !(add-atom &params (diversityCache False))
+
+;; ---- Deme subsampling (table problems) ----
+;; nSubsampleDemes: classic --ss-n-subsample-demes (problem-params.cc:1061,
+;; default 0). Above 1, each representation of a table problem gets this many
+;; demes; each one is scored on a random part of the rows. As in classic, the
+;; score cache is off and the ssNTopCandidates cap applies in every domain,
+;; also in action runs, which get no row subsets.
+!(add-atom &params (nSubsampleDemes 0))
+;; ssNTopCandidates: classic --ss-n-top-candidates (problem-params.cc:1066,
+;; default 1): the top candidates that each subsample deme keeps for the merge.
+!(add-atom &params (ssNTopCandidates 1))

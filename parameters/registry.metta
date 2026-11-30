@@ -17,6 +17,13 @@
             ()
             (car-atom $results))))
 
+;; True when parameter $name holds a number above $limit. An unset parameter
+;; (a file that loads the registry but not the defaults) gives False.
+;; (: isParamAbove (-> Symbol Number Bool))
+(= (isParamAbove $name $limit)
+   (let $value (param $name)
+     (if (== (get-type $value) Number) (> $value $limit) False)))
+
 ;; Replace any existing entry for $name with $newVal.
 ;; If no prior entry exists, this still installs the new value.
 ;; Calling remove-atom with an unbound second slot retracts every

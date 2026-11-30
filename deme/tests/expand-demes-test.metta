@@ -76,6 +76,7 @@
 
 !(import! &self ../../representation/instance)
 
+!(import! &self ../demeSpaceName.py)
 !(import! &self ../deme-id-creation)
 !(import! &self ../score-deme)
 !(import! &self ../merge-demes)
@@ -383,3 +384,56 @@
 ;; ;;    $newR
 ;; ;;  )
 ;; ;;
+
+;; ---- Deme subsampling ----
+;; A deterministic probe reports the scorer row filter that it sees while the
+;; deme is optimized, as its evaluation count.
+(= (rowFilterProbeOptimizer $demeSpace $context $initialInstance)
+   ($initialInstance
+    $demeSpace
+    (False False False $initialInstance 0 0
+     (worstCscore) -1 (get-state &rowFilter) 1 1)))
+
+!(bind! &filterDeme (new-space))
+!(match &deme1 $atom (add-atom &filterDeme $atom))
+!(add-atom &filterDeme (mkRowFilter (True False True False)))
+
+;; optimizeDemeCounted scores the deme on its row filter and resets the filter
+;; after (classic deme_expander::optimize_demes). A DemeSpace with no filter
+;; uses all rows.
+!(assertEqual
+  (let ($deme $seen) (optimizeDemeCounted &filterDeme (table1) rowFilterProbeOptimizer 5)
+    ($seen (get-state &rowFilter) (getDemeRowFilter &budgetDeme1)))
+  ((True False True False) () ()))
+
+;; With deme subsampling the run score cache is off (classic problem-params.cc:1351).
+;; Each guard is tested alone: the read guard hides a score stored with the
+;; cache on, and the store guard stores nothing.
+!(set-param nSubsampleDemes 0)
+!(assertEqual
+  (let $_ (cacheRunScore subsampleContext subsampleTree (mkCscore 0 1 0 0 0))
+    (cachedRunScore subsampleContext subsampleTree))
+  (mkCscore 0 1 0 0 0))
+!(set-param nSubsampleDemes 2)
+!(assertEqual (cachedRunScore subsampleContext subsampleTree) ())
+!(assertEqual (cacheRunScore subsampleContext subsampleTreeB (mkCscore 0 1 0 0 0)) True)
+!(set-param nSubsampleDemes 0)
+!(assertEqual (cachedRunScore subsampleContext subsampleTreeB) ())
+
+;; createDemeSpaces with row filters (deme subsampling) keeps each deme id with
+;; its rep and its row filter, in order. A rep with no knobs is not expandable,
+;; so its id and its filter are dropped together.
+!(assertEqual
+  (let* (
+         ($rep (getDemeRep &deme1))
+         ($noKnobs (mkRep (mkKbMap (mkDscMp ())) (mkTree (mkNode A) ())))
+         ($spaces
+           (createDemeSpaces
+             ((mkDemeId (0 . 0 . 0)) (mkDemeId (0 . 0 . 1)) (mkDemeId (0 . 1 . 0)))
+             ($rep $noKnobs $rep)
+             ((True False) (False True) (True True))))
+        )
+    (map-atom $spaces $space
+      ((getDemeId $space) (== (getDemeRep $space) $rep) (getDemeRowFilter $space))))
+  (((mkDemeId (0 . 0 . 0)) True (True False))
+   ((mkDemeId (0 . 1 . 0)) True (True True))))

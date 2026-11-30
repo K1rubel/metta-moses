@@ -30,6 +30,8 @@
 !(assertEqual (param diversityDst2dp)       inverse)
 !(assertEqual (param diversityExponent)     -1.0)
 !(assertEqual (param diversityNormalize)    True)
+!(assertEqual (param nSubsampleDemes)       0)
+!(assertEqual (param ssNTopCandidates)      1)
 
 ;; ---- Unknown key returns () ----
 !(println! ("testing: param lookup of unknown key returns ()"))
@@ -82,3 +84,21 @@
 !(set-param capCoef 2)
 !(set-param capCoef 3)
 !(assertEqual (param capCoef) 3)
+
+;; ---- isParamAbove ----
+!(println! ("testing: isParamAbove"))
+;; The default nSubsampleDemes 0 is not above 1. An unset key gives False.
+!(assertEqual (isParamAbove nSubsampleDemes 1) False)
+!(assertEqual (isParamAbove thisKeyDoesNotExist 1) False)
+!(set-param aboveProbe 2)
+!(assertEqual (isParamAbove aboveProbe 1) True)
+!(assertEqual (isParamAbove aboveProbe 2) False)
+!(set-param aboveProbe 2.5)
+!(assertEqual (isParamAbove aboveProbe 2) True)
+;; A value that is not a number gives False.
+!(set-param aboveProbe "3")
+!(assertEqual (isParamAbove aboveProbe 1) False)
+!(set-param aboveProbe True)
+!(assertEqual (isParamAbove aboveProbe 1) False)
+!(set-param aboveProbe (1 2))
+!(assertEqual (isParamAbove aboveProbe 1) False)
