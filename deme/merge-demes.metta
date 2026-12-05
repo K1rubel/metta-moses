@@ -56,7 +56,12 @@
            ()))
     ($topCnd (min-atom ($nEval $lenSInstList)))
     ($_ (if (param diagnostics) (println! (TopCnd: $topCnd)) ()))
-    ($uTopCnd (if (>= $maxCandsPerDeme 0) (min-atom ($topCnd $maxCandsPerDeme)) $topCnd))
+    ($capTopCnd (if (>= $maxCandsPerDeme 0) (min-atom ($topCnd $maxCandsPerDeme)) $topCnd))
+    ;; Classic keep_top_unique_candidates (merging.cc:523): with deme
+    ;; subsampling, each subsample deme keeps at most ssNTopCandidates.
+    ($uTopCnd (if (isParamAbove nSubsampleDemes 1)
+                  (min-atom ($capTopCnd (param ssNTopCandidates)))
+                  $capTopCnd))
     ($_ (if (param diagnostics)
            (println! (Keep $uTopCnd Unique instances from
                            (List.length $sortedSInstList)))
@@ -65,6 +70,34 @@
  )
  $uniqueTopCandidates
  ))
+
+;; Classic metapopulation::recompute_scores_over_whole_dataset (subsample.cc:44)
+;; for deme subsampling: keep the top unique candidates of each subsample deme
+;; and score them again on all rows. The scores from the deme optimization
+;; use part of the rows only. Call it before anything reads the deme scores
+;; (the raw-best check and mergeDemes). It resets the row filter first, so the
+;; rescore uses all rows. runMoses also resets the filter when a run starts.
+;; Without subsampling, or for a non-table context, the demes do not change.
+;; (: recomputeScoresOverWholeDataset (-> (List DemeSpace) $optimizerContext (List DemeSpace)))
+(= (recomputeScoresOverWholeDataset $demes $optimizerContext)
+   (case $optimizerContext
+     (((mkTruthTableBScore $complexityRatio $size $itable)
+       (if (isParamAbove nSubsampleDemes 1)
+           (let $_allRows (change-state! &rowFilter ())
+             (map-atom $demes $demeSpace
+               (let* (
+                      ($rep (getDemeRep $demeSpace))
+                      ($demeId (getDemeId $demeSpace))
+                      ($topCandidates
+                        (keepTopUniqueCandidates $rep $demeId (sortDeme (getDemeInstSet $demeSpace))))
+                      ($instances (map-atom $topCandidates $scoredInst (getInst $scoredInst)))
+                      ($_rescored
+                        (setDemeInstances $demeSpace
+                          (applyComplexityBasedScore $rep $demeId $instances $itable $complexityRatio)))
+                     )
+                 $demeSpace)))
+           $demes))
+      ($other $demes))))
 
 ;; Filters a sorted list of ScoredInstances, removing instances with penalized scores below $botSc, starting from $lastIndex.
 ;; Params:
@@ -304,13 +337,20 @@
                                (List.length $retainedCandidates) Instances))
                    ()))
             ($updatedMetaPop (mergeCandidates $retainedCandidates $metapop))  ;;merge candidates into metapop
+            ($diversifiedMetaPop (setDiversity $updatedMetaPop))  ;;apply uniformity penalty diversification
+            ($_ (if (and (> (param diversityPressure) 0.0) (param diagnostics)) 
+                   (let* (($_1 (println! ("=== [Diversity Enabled] Pressure:" (param diversityPressure) "Candidates:" (OS.length $diversifiedMetaPop) "==="))) 
+                          ($_2 (logTopDiversity $diversifiedMetaPop 3)) 
+                          ($_3 (println! ("===========================================================")))) 
+                         ()) 
+                   ()))
             ($_ (if (param diagnostics)
                    (println! (Metapop size before resize:
-                               (OS.length $updatedMetaPop)))
+                               (OS.length $diversifiedMetaPop)))
                    ()))
             ;; The all-time raw champion is tracked outside the selectable
             ;; archive, so normal resize semantics apply to every domain.
-            ($resizedMetapop (resizeMetapop $updatedMetaPop))
+            ($resizedMetapop (resizeMetapop $diversifiedMetaPop))
             ($_ (if (param diagnostics)
                    (println! (Metapop size after resize:
                                (OS.length $resizedMetapop)))

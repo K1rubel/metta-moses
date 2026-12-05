@@ -109,3 +109,25 @@
 ;; Test Helper function to compare two elements and return a score
 !(assertEqual (compareAndScore A B) -1)
 !(assertEqual (compareAndScore A A) 0)
+
+;; Row filter for deme subsampling (Classic ignore_rows / remove_rows).
+!(assertEqual (rowFilter 4 (1 3)) (True False True False))
+!(assertEqual (rowFilter 3 ()) (True True True))
+!(assertEqual (keepRows (0 -1 -1 0) ()) (0 -1 -1 0))
+!(assertEqual (keepRows (0 -1 -1 0) (True False True False)) (0 -1))
+
+;; scoreTree evaluates on the full table and drops the filtered rows.
+;; Tree X on X = (T F T F), Z = (T T F F): full score (0 -1 -1 0).
+;; The labels X and Z are new in this file, so no cached column is reused.
+!(let $cand (quote X)
+   (assertEqual
+     (let $_ (change-state! &rowFilter (rowFilter 4 (1)))
+       (scoreTree (mkITable ((True False True False) (True True False False)) (X Z))
+                  (buildTree $cand) &bscoreCache))
+     (mkBScore (0 -1 0))))
+!(let $cand (quote X)
+   (assertEqual
+     (let $_ (change-state! &rowFilter ())
+       (scoreTree (mkITable ((True False True False) (True True False False)) (X Z))
+                  (buildTree $cand) &bscoreCache))
+     (mkBScore (0 -1 -1 0))))

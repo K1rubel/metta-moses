@@ -359,12 +359,16 @@
    (zipWith == $first $second)
 )
 
-;; DemeSpace accessors. A DemeSpace holds one (mkRep ...), one (mkSInstSet ...)
-;; and one (mkDemeId ...).
+;; DemeSpace accessors. A DemeSpace holds one (mkRep ...), one (mkSInstSet ...),
+;; one (mkDemeId ...) and one (mkRowFilter ...).
 (= (getDemeRep $demeSpace) (match $demeSpace (mkRep $kbMap $tree) (mkRep $kbMap $tree)))
 (= (getDemeId $demeSpace) (match $demeSpace (mkDemeId $id) (mkDemeId $id)))
 (= (getDemeInstSet $demeSpace) (match $demeSpace (mkSInstSet $rows) (mkSInstSet $rows)))
 (= (getDemeInstances $demeSpace) (match $demeSpace (mkSInstSet $rows) $rows))
+;; The row filter of the deme, or () (all rows) when the DemeSpace has none.
+(= (getDemeRowFilter $demeSpace)
+   (let $filters (collapse (match $demeSpace (mkRowFilter $rowFilter) $rowFilter))
+     (if (== $filters ()) () (car-atom $filters))))
 
 ;; Replace the stored instance set and return the new rows. The unbound pattern
 ;; removes whichever set is stored: crossoverFs returns a new set without storing

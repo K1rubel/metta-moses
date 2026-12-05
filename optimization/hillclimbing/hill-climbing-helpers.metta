@@ -263,6 +263,14 @@
 ;; poor score through an arbitrary numeric threshold.
 (= (scoreNeedsEvaluation $score) (== $score (worstCscore)))
 
+;; Read and write the run score cache. Classic turns the score cache off with
+;; deme subsampling (problem-params.cc:1351): one tree has a different score
+;; in each subsample deme, and the row filter is not part of the context.
+(= (cachedRunScore $context $tree)
+   (if (isParamAbove nSubsampleDemes 1) () (cachedCandidateScore $context $tree)))
+(= (cacheRunScore $context $tree $score)
+   (if (isParamAbove nSubsampleDemes 1) True (cacheCandidateScore $context $tree $score)))
+
 ;; Seed both the batch cache and run cache from rows that already carry real
 ;; scores. A new vector that reduces to an old program then reuses that score.
 (= (seedTreeScoreCache () $rep $id $context $cache) $cache)
@@ -277,7 +285,7 @@
                      (materializeCandidateForContext
                        $rep $id $inst $context))
                    ($_global
-                     (cacheCandidateScore $context $tree $score))
+                     (cacheRunScore $context $tree $score))
                   )
               (if (== (cachedScoreForTree $tree $cache) ())
                   (cons (mkTreeScore $tree $score) $cache)
@@ -301,13 +309,13 @@
                 (cachedScoreForTree $tree $treeScoreCache))
               ($runScore
                 (if (== $batchScore ())
-                    (cachedCandidateScore $context $tree)
+                    (cachedRunScore $context $tree)
                     $batchScore))
               (($resolvedScore $didEvaluate $updatedCache)
                 (if (== $runScore ())
                     (let* (($newScore (scoreMaterializedTree $tree $context))
                            ($_cached
-                             (cacheCandidateScore $context $tree $newScore)))
+                             (cacheRunScore $context $tree $newScore)))
                       ($newScore
                        1
                        (cons (mkTreeScore $tree $newScore)

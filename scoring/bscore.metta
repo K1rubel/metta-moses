@@ -47,20 +47,42 @@
 ;; therefore serves as the whole-tree memo, so no separate whole-tree cache
 ;; read/write is needed. $cacheSpace is kept for signature compatibility with
 ;; existing callers but is no longer used.
+;; The tree is always evaluated on the full table, so the subtree cache stays
+;; valid; the rows that &rowFilter excludes are then removed from the score.
 (= (scoreTree (mkITable $columns $labels) $tree $cacheSpace)
-   (if (== $tree (mkTree (mkNode AND) ()))
-       ;; the empty AND tree scores worst (-1) on every row
-       (mkBScore (List.repeat (ITable.rowCount $columns) -1))
-       (let* (
-           ($expTree (preOrderExp $tree))
-           ($rowCount (ITable.rowCount $columns))
-           ($scoreList (evalSubtree $expTree (mkITable $columns $labels) $rowCount))
-           ($length (List.length $labels))
-           ;; the output column is the last element of the column-major payload
-           ($outputs (index-atom $columns (- $length 1)))
-           ($bScore (List.zipWith compareAndScore $scoreList $outputs))
-       )
-       (mkBScore $bScore))))
+   (let $rowScores
+        (if (== $tree (mkTree (mkNode AND) ()))
+            ;; the empty AND tree scores worst (-1) on every row
+            (List.repeat (ITable.rowCount $columns) -1)
+            (let* (
+                ($expTree (preOrderExp $tree))
+                ($rowCount (ITable.rowCount $columns))
+                ($scoreList (evalSubtree $expTree (mkITable $columns $labels) $rowCount))
+                ($length (List.length $labels))
+                ;; the output column is the last element of the column-major payload
+                ($outputs (index-atom $columns (- $length 1)))
+            )
+            (List.zipWith compareAndScore $scoreList $outputs)))
+     (mkBScore (keepRows $rowScores (get-state &rowFilter)))))
+
+;; The rows that the scorer uses, as one Bool per row (True = scored), or ()
+;; for all rows. Classic bscore_ctable_base::ignore_rows: deme subsampling
+;; sets it before it optimizes a subsample deme and resets it to () after.
+!(bind! &rowFilter (new-state ()))
+
+;; Row filter for a table of $rowCount rows that ignores the row indices in
+;; $ignoredRows. It is made once per deme, so scoreTree needs no index search.
+;; (: rowFilter (-> Number (List Number) (List Bool)))
+(= (rowFilter $rowCount $ignoredRows)
+   (map-atom (genList 0 (- $rowCount 1)) $row (not (List.contains $row $ignoredRows))))
+
+;; Keep the per-row scores whose filter entry is True (Classic
+;; CTable::remove_rows). An empty filter keeps every row.
+;; (: keepRows (-> (List Number) (List Bool) (List Number)))
+(= (keepRows $rowScores ()) $rowScores)
+(= (keepRows $rowScores (cons $isKept $restKept))
+   (let $pairs (List.zip $rowScores (cons $isKept $restKept))
+     (map-atom (filter-atom $pairs ($score $kept) $kept) ($score $kept) $score)))
 
 ;; Evaluate an expression on one row: put the row's truth values in place of the labels, then evaluate.
 (= (scoreTreeHelper $labels $expTree $row) (let $a (replaceVarsWithTruth ($labels $expTree) $row) (evaluate $a)))

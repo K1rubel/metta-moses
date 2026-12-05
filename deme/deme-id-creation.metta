@@ -15,6 +15,20 @@
         (demeIdList (+ $nExpansion 1) (- $nDeme 1))
         (let $demeId (mkDemeId (numStr (+ $nExpansion 1))) ($demeId))))
 
+;; With deme subsampling ($nSubsample > 1), breadth-first deme $i gets the ids
+;; ($nExpansion . $i . $j) for j in 0 .. $nSubsample - 1, as classic
+;; demeID_t(n_expansions, i, j) (deme_expander.cc:393). Classic adds 1 to the
+;; expansion count for the other ids (:154-156) but not for these. The ids of
+;; one breadth-first deme are adjacent in the list.
+;; (: createDemeIds (-> Number Number Number (List DemeId)))
+(= (createDemeIds $nExpansion $nDeme $nSubsample)
+    (if (> $nSubsample 1)
+        (List.flatten
+          (map-atom (genList 0 (- $nDeme 1)) $i
+            (map-atom (genList 0 (- $nSubsample 1)) $j
+              (mkDemeId ($nExpansion . $i . $j)))))
+        (createDemeIds $nExpansion $nDeme)))
+
 ;; demeIdList -- creates the deme ids ($nExpansion . 0) .. ($nExpansion . $nDeme)
 (= (demeIdList $nExpansion $nDeme)
     (map-atom (genList 0 $nDeme) $i (mkDemeId ($nExpansion . $i))))
