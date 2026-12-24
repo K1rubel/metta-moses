@@ -530,12 +530,28 @@
 ;;      If not, check if no crossover was made and if so increase the distance by 1.
 ;;      If it is the first time through the loop, we should not exit but we should set the distance to 1 and retry the iteration.
 
-;; (: hillClimbing (-> DemeSpace (TruthTableBScore $a) Instance (-> DemeSpace (TruthTableBScore $a) Instance $Scorer (Instance DemeSpace $state))))
-(= (hillClimbing $demeSpace $tTableBscorer $centerInst) 
-    (hillClimbing $demeSpace $tTableBscorer $centerInst (mkParams applyComplexityBasedScore ())))
+;; Select the regression scorer for a continuous context. Both domains share the recursive loop.
+;; $demeSpace -- Deme and its representation.
+;; $context -- Continuous regression context or Boolean truth-table scorer.
+;; $centerInst -- Initial settings.
+;; Returns: Best instance, updated deme and search state.
+(= (hillClimbing $demeSpace $context $centerInst)
+   (case $context
+     (((mkContinCtx $table $loss $coefficient)
+       (hillClimbing $demeSpace $context $centerInst (mkParams continScoreTree 0)))
+      ($other (hillClimbing $demeSpace $context $centerInst (mkParams applyComplexityBasedScore ()))))))
+
+;; Apply the scorer's minimum improvement as in optim_parameters::score_improved.
+;; $score -- New penalized score.
+;; $best -- Previous penalized score.
+;; $minimum -- Absolute gain, or a negative fraction for a relative gain.
+;; Returns: True when the new score clears the required gain.
+(= (scoreImproved $score $best $minimum)
+   (> $score (+ $best (if (< $minimum 0) (* (- 0 $minimum) (abs-math $best)) $minimum))))
 
 ;; (: hillClimbing (-> DemeSpace (TruthTableBScore $a) Instance $Scorer (Instance DemeSpace $state)))
 ;; The second slot of `mkParams` carries the arguments the chosen scorer needs:
+;;   continScoreTree                  -- raw regression score target
 ;;   applyComplexityBasedScore        -- ()
 ;;   applyMutualInformationBasedScore -- ($miConfi $prePenalty $preMinActivation
 ;;                                        $preMaxActivation $prePositive $scorerType),
@@ -545,6 +561,24 @@
 (= (hillClimbing $demeSpace $tTableBscorer $centerInst (mkParams $scorer $scorerArgs))
   (case (mkParams $scorer)
     (
+      ;; Validate the layout at entry. Reuse the schema and prepared data across iterations.
+      ((mkParams continScoreTree)
+       (let* (($rep (getDemeRep $demeSpace))
+              ($schema (continFieldSchema $rep))
+              ($initial (case $schema
+                          (((mkCEvalError $reason) $schema)
+                           ($valid (canonicalizeValidatedInstance $valid $centerInst))))))
+         (case $initial
+           (((mkCEvalError $reason) $initial)
+            ($center
+             (let* (((mkRep (mkKbMap (mkContinMp $entries)) $tree) $rep)
+                    ($context (prepareScoringContext $tTableBscorer))
+                    ($_seed (seedAttachedCandidateScores $demeSpace $context))
+                    ($maxDist (min (param maxDist) (size-atom $entries))))
+               (hillClimbing ($maxDist (param minXoverNeighbors) $scorerArgs)
+                 (False False False $center 0 0 (worstCscore) (* -1 (pow-math 10 308)) 0 0 1)
+                 $demeSpace ((mkContinMp $entries) 0 $schema $context)
+                 $center () estimateNeighborhood crossover sampleNeighborhood transform)))))))
       ((mkParams applyComplexityBasedScore)
         (let*
           (
@@ -696,7 +730,8 @@
         ;; the canonical lifecycle context used by Boolean runs.
         ($incrementalContext
           (case $iTable
-            (((mkITable $rows $labels) ($iTable $rowOCoeff))
+            (((mkContinCtx $table $loss $coefficient) $iTable)
+             ((mkITable $rows $labels) ($iTable $rowOCoeff))
              ($other (mkActionScoreContext $iTable $rowOCoeff)))))
         ($scoreBatch
           (if $isFeatureSelection
@@ -732,7 +767,9 @@
         ($newBestScore (if $isFeatureSelection 
                           (Pair.second $newBestInstPair)
                           (getPenScore (Pair.second $newBestInstPair)))) ;; This could be the original best candidate or a new one.
-        ($hasImproved (> $newBestScore (+ $bestScore (param hcScoreImprovedThreshold))))
+        ($hasImproved (if $continuous
+                          (scoreImproved $newBestScore $bestScore (param continMinImprovement))
+                          (> $newBestScore (+ $bestScore (param hcScoreImprovedThreshold)))))
 
         ;; ($_ (println! (Best instance: (Pair.first $newBestInstPair))))
         ;; ($_ (println! (Best candidate: (preOrder (getCandidate $rep (Pair.first $newBestInstPair))))))
@@ -749,7 +786,12 @@
 
         ;; ($_ (println! (NextDistance: $nextDistance)))
 
-        ($hillStepResult (if (and (== $totalNNeighbors 1) (== $nextDistance 1))
+        ;; Continuous distance counts knobs. Do not expand a zero-width or exhausted deme.
+        ($scanFirstNeighbors
+          (if $continuous
+              (and (== $d 0) (and (> $maxDist 0) (< $updatedEvalCount $maxEvals)))
+              (and (== $totalNNeighbors 1) (== $nextDistance 1))))
+        ($hillStepResult (if $scanFirstNeighbors
                                   (hillClimbing ($maxDist $minXoverNeighbors $bestPossibleScore)
                                                 ((and $xOver (not $hasImproved)) $lastChance $hasImproved $centerInst $prevStart $prevSize $nextBestSscore $nextBestScore $updatedEvalCount $nextDistance (+ 1 $i)) ;; Updated state
                                                 $demeSpace
