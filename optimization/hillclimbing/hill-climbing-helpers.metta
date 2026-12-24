@@ -14,9 +14,15 @@
    (let (mkMultip $multiplicity) (getKnobMultip $knob)
      (log-math 2 $multiplicity)))
 
+;; Classic optimization.cc:38 counts log2(5) bits per continuous knob, independent of depth.
+;; $knobMap -- Compact continuous map or discrete specification and knob pairs.
+;; Returns: Whole information bits used by estimateNeighborhood.
 (= (informationTheoreticBits $knobMap)
-   (floor-math (foldl-atom (MultiMap.values $knobMap) 0 $bits $knob
-     (+ $bits (knobInformationBits $knob)))))
+   (floor-math
+     (case $knobMap
+       (((mkContinMp $entries) (* (size-atom $entries) (log-math 2 5)))
+        ($pairs (foldl-atom (MultiMap.values $pairs) 0 $bits $knob
+                  (+ $bits (knobInformationBits $knob))))))))
 
 ;; feature selection version of the informationTheoreticBits function
 ;; In the case of feature selection, the information theoretic bits is simply the number of features we have

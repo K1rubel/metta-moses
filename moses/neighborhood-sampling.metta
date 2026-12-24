@@ -75,6 +75,71 @@
    (let $specLists (discEffectiveSpecLists (mkDscMp $disc))
      (neighborsBySpecLists $specLists $inst $dist)))
 
+;; Enumerate canonical neighbors in classic vary_n_knobs order (neighborhood_sampling.h:289–348).
+;; $schema -- Continuous field schema in MeTTa knob order.
+;; $center -- Raw settings. Stop clears the remaining trits of each knob.
+;; $dist -- Exact Hamming distance from the canonical center.
+;; Returns: Neighbor instances, or the input error.
+(= (generateAllInNeighborhoodForContin $schema $center $dist)
+   (case (canonicalizeInstance $schema $center)
+     (((mkCEvalError $reason) (mkCEvalError $reason))
+      ((mkInst $values)
+       (if (or (not (isFiniteNatural $dist)) (> $dist (size-atom $values))) ()
+           (varyContinKnobs (schemaFields $schema) $values $dist True -1))))))
+
+;; Walk the unchanged branch first. Recursion lets a Stop constrain the rest of this knob.
+;; $fields -- Remaining raw coordinates.
+;; $values -- Complete instance with earlier choices applied.
+;; $dist -- Number of trits that still need to change.
+;; $active -- Whether the previous choice allows another move in this knob.
+;; $limit -- Maximum results to collect. A negative value allows all results.
+;; Returns: Instances at the requested distance, in classic traversal order.
+(= (varyContinKnobs () $values $dist $active $limit)
+   (if (== $dist 0) ((mkInst $values)) ()))
+(= (varyContinKnobs (cons $field $rest) $values $dist $active $limit)
+   (let* (($index (fieldIndex $field))
+          ($old (index-atom $values $index))
+          ($enabled (or $active (== (fieldOffset $field) 0))))
+     (if (== $dist 0)
+         ;; A new Stop must also clear any following moves before this slice ends.
+         (if (or $enabled (== $old 0)) ((mkInst $values)) ())
+         (let $choices (if $enabled (if (== $old 0) (0 1 2) ($old (- 3 $old) 0)) (0))
+           (foldl-atom $choices () $rows $choice
+             (if (== (size-atom $rows) $limit) $rows
+                 (let* (($same (== $choice $old))
+                        ($next (if $same $values (List.replaceAt $values $index $choice)))
+                        ($left (if $same $dist (- $dist 1)))
+                        ($more (varyContinKnobs $rest $next $left (!= $choice 0)
+                                                (- $limit (size-atom $rows)))))
+                   (List.concat $rows $more))))))))
+
+;; Sample distinct knobs, then change one trit per knob (neighborhood_sampling.h:134–180).
+;; $n -- Sample index supplied by sampleFromNeighborhood.
+;; $dist -- Number of distinct knobs to change.
+;; $entries -- Compact map in instance order.
+;; $values -- Canonical center trits.
+;; Returns: A sampled instance at the requested distance.
+(= (sampleNeighbor $n $dist (mkKbMap (mkContinMp $entries)) (mkInst $values))
+   (let $indices (lazyRandomSelector 0 (- (size-atom $entries) 1) $dist)
+     (mkInst (foldl-atom $indices $values $current $index
+               (generateContinNeighbor (index-atom $entries $index) $current)))))
+
+;; Change the last move or the first Stop, as in neighborhood_sampling.cc:38–85.
+;; $spec -- Search parameters of the selected knob.
+;; $owner -- Tree path of the knob.
+;; $start -- First raw trit of the knob.
+;; $values -- Canonical trits of the sampled instance.
+;; Returns: The trits after extending, shortening or flipping the active prefix.
+(= (generateContinNeighbor ($spec (mkContinOwner $owner (mkCTK $spec $start))) $values)
+   (let* (($depth (getContinDepth $spec))
+          ($stop (List.index (List.takeNFrom $start $depth $values) 0))
+          ($length (if (< $stop 0) $depth $stop))
+          ($low (max 0 (- $length 1)))
+          ($high (min $length (- $depth 1)))
+          ($index (+ $start (py-call (random.randint $low $high))))
+          ($move (py-call (random.randint 1 2))))
+     (changeAt $move $index $values)))
+
 ;; The neighbors of a center instance at exactly $dist, as unique mkInst
 ;; instances without the center. $specLists holds the allowed non-zero
 ;; values of each position.
