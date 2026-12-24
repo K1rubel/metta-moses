@@ -75,6 +75,15 @@
                 ($center $count))
               ((mkInst (2 1)) 7))
 
+;; The requested score of -4 stops the search after it finds coefficient 1.
+!(assertEqual
+   (let* (($_cache (resetCandidateScoreCache))
+          ($deme (createDemeSpace (neighborTestRep 2) (mkDemeId "continuous-target")))
+          ($context (mkContinCtx (mkITable ((1) (3)) (x y)) squared_error 0.0))
+          (($done $count) (optimizeDemeCounted $deme (optimizerContextFor $context -4) hillClimbing 10)))
+     ((bestRawDeme $done) $count (get-state &localEvalLimit)))
+   (-4.0 3 -1))
+
 ;; A feature without numeric constants has no neighbors.
 !(assertEqual
    (let* (($_cache (resetCandidateScoreCache))
@@ -122,6 +131,28 @@
      ((bestRawDeme $done) (hillStateEvaluationCount $state) (size-atom (getDemeInstances $done))))
    (0.0 3 9))
 
+!(set-param hcWidenSearch False)
+!(change-state! &savedLinear (param linearRegression))
+!(change-state! &savedIgnore (param ignoreOps))
+!(change-state! &savedDepth (param continDepth))
+!(set-param linearRegression False)
+!(set-param ignoreOps (quote (c_sin c_log c_exp c_div)))
+!(set-param continDepth 2)
+
+;; Measured on PeTTa. Starting at x finds x * (x + 1) in seven calls. Check an unseen input.
+!(assertEqual
+   (let* (($_cache (resetCandidateScoreCache))
+          ($_cols (resetContinSubtreeCache))
+          ($seed (mkExemplar (continLeafTree x) seed (worstCscore) (mkBScore ())))
+          ($context (mkContinCtx (mkITable ((3 4) (12 20)) (x target)) squared_error 0.0))
+          ((($deme) $count) (expandSelectedExemplarCounted $seed 0 1 $context 0 hillClimbing 20))
+          ((mkExemplar $best $id $score $bscore) (rawBestExemplarFromDeme $deme $context)))
+     ($count (bestRawDeme $deme) (continEval $best ((x 5)))))
+   (7 0.0 (mkCEvalOk 30.0)))
+
+!(set-param continDepth (get-state &savedDepth))
+!(set-param ignoreOps (get-state &savedIgnore))
+!(set-param linearRegression (get-state &savedLinear))
 !(set-param hcWidenSearch (get-state &savedWiden))
 !(set-param hcCrossover (get-state &savedCrossover))
 
