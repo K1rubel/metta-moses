@@ -33,6 +33,14 @@
 !(assertEqual (generateAllInNeighborhoodForContin (continFieldSchema (twoKnobRep)) (mkInst (0 0 0 0)) 1)
               ((mkInst (0 0 1 0)) (mkInst (0 0 2 0)) (mkInst (1 0 0 0)) (mkInst (2 0 0 0))))
 
+;; Moves after Stop have no effect. Store both offspring as one canonical instance.
+!(assertEqual
+   (let* (($deme (createDemeSpace (neighborTestRep 3) (mkDemeId "continuous-crossover")))
+          ($a (initInstScore (mkInst (2 0 1))))
+          ($b (initInstScore (mkInst (2 0 2)))))
+     (mergeOffspring $deme ($a) ($b) ()))
+   ((mkSInstSet ((initInstScore (mkInst (2 0 0))))) 1))
+
 ;; Each draw extends the first knob and flips or removes the last move of the second.
 !(assertEqual
    (let* (((mkRep $map $tree) (twoKnobRep))

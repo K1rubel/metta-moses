@@ -161,60 +161,79 @@
 (= (countNeighborhoodFs $instance $dist $maxCount)
    (countNeighborhoodFromIdxFs $instance $dist 0 $maxCount))
 
-;; mergeOffspring
-;; Combines offspring produced by the three crossover operators, removes
-;; duplicates, appends new instances after the original instances, stores the
-;; result, and returns the new set together with the number of added instances.
+;; Exclude duplicate proposals and instances that already have a score.
+;; $sampledRows -- New rows with the same initial score.
+;; $existingRows -- Previously scored rows.
+;; Returns: Fresh rows in first occurrence order.
+(= (uniqueUnseenScoredInstances $sampledRows $existingRows)
+   (let $existing (List.map getInst $existingRows)
+     (filter-atom (unique-atom $sampledRows) $row
+       (not (once (is-member (getInst $row) $existing))))))
+
+;; Keep the scored prefix intact for incremental scoring after sampling or crossover.
+;; $demeSpace -- Deme that owns the current rows.
+;; $newInstances -- Sampled or crossed instances with placeholder scores.
+;; Returns: Updated instance set and number of previously unseen instances.
+(= (appendNewInstances $demeSpace $newInstances)
+   (let* (($existing (getDemeInstances $demeSpace))
+          ($fresh (uniqueUnseenScoredInstances $newInstances $existing))
+          ($rows (List.concat $existing $fresh))
+          ($_stored (setDemeInstances $demeSpace $rows)))
+     ((mkSInstSet $rows) (size-atom $fresh))))
+
+;; Combine offspring in simplex order and clear inactive continuous trits.
+;; $demeSpace -- Deme that receives the new rows.
+;; $newInstances1 -- One-simplex offspring.
+;; $newInstances2 -- Two-simplex offspring.
+;; $newInstances3 -- Three-simplex offspring.
+;; Returns: The updated instance set and the number of fresh rows.
 (= (mergeOffspring $demeSpace $newInstances1 $newInstances2 $newInstances3)
-   (let*
-      (
-       ($origSet (getDemeInstances $demeSpace))
-       ;; List.appendList(a, b) is implemented as append(b, a). Reverse the
-       ;; helper arguments so first-occurrence deduplication sees
-       ;; the same one-, two-, then three-simplex order as the C++ driver.
-       ($oneAndTwoSimplex (List.appendList $newInstances2 $newInstances1))
-       ($allNewInstances (List.appendList $newInstances3 $oneAndTwoSimplex))
+   (mergeOffspring $demeSpace (List.concat $newInstances1 (List.concat $newInstances2 $newInstances3))))
 
-       ($uniqueNewInstances (unique-atom $allNewInstances))
-       ;; Crossover can rediscover a vector that is already in the scored
-       ;; prefix.  Comparing the complete mkSInst row misses that duplicate
-       ;; because the rediscovered row carries worstCscore while the existing
-       ;; row carries its real score.  Filter by the instance payload so an
-       ;; already evaluated vector is neither appended nor charged again.
-       ($origInstances
-         (map-atom $origSet $row
-           (let (mkSInst (mkPair $inst $_score)) $row $inst)))
-       ($freshNewInstances
-         (filter-atom $uniqueNewInstances $row
-           (let (mkSInst (mkPair $inst $_score)) $row
-             (not (once (is-member $inst $origInstances))))))
-       ($finalSet (List.appendList $freshNewInstances $origSet))
-       ($nNewAdded (List.length $freshNewInstances))
-       ($_stored (setDemeInstances $demeSpace $finalSet))
-      )
-     ((mkSInstSet $finalSet) $nNewAdded)
-))
+;; Append standalone crossover results when the caller has no prepared field schema.
+;; $demeSpace -- Deme containing the representation and scored rows.
+;; $offspring -- Proposals in simplex order.
+;; Returns: Updated instance set and the number of new rows.
+(= (mergeOffspring $demeSpace $offspring)
+   (let $rows (case (getDemeRep $demeSpace)
+                (((mkRep (mkKbMap (mkContinMp $entries)) $tree)
+                  (canonicalizeOffspring (continFieldSchema (mkContinMp $entries)) $offspring))
+                 ($other $offspring)))
+     (appendNewInstances $demeSpace $rows)))
 
-;; crossover
-;; Main crossover driver.
-;; Distributes the crossover budget across 1-, 2-, and 3-simplex operators,
-;; collects their offspring, merges the results, removes duplicates,
-;; and returns the updated instance set and count of newly added instances.
-;; (: crossover (-> Number Number Number Number Instance DemeSpace ((InstanceSet $a) Number)))
+;; Clear moves after Stop before comparing offspring with stored vectors.
+;; $fields -- Validated continuous coordinates.
+;; $offspring -- Proposals from the simplex operators.
+;; Returns: Canonical proposals in the same order.
+(= (canonicalizeOffspring (mkFieldSchema $fields) $offspring)
+   (map-atom $offspring (mkSInst (mkPair (mkInst $values) $score))
+     (mkSInst (mkPair (mkInst (fieldCanonicalValues $fields $values True)) $score))))
+
+;; Keep the population-based interface for simulated annealing.
+;; $demeSize -- Number of rows before the step.
+;; $nNewInstances -- Requested offspring count.
+;; $sampleStart -- Start of the previous sample.
+;; $sampleSize -- Number of parents.
+;; $centerInst -- Previous center.
+;; $demeSpace -- Source of the scored parents and destination of fresh rows.
+;; Returns: Updated instance set and number of new rows.
 (= (crossover $demeSize $nNewInstances $sampleStart $sampleSize $centerInst $demeSpace)
+   (let $parents (sampleWindow (getDemeInstances $demeSpace) $sampleStart $sampleSize)
+     (mergeOffspring $demeSpace (crossover $parents $nNewInstances $centerInst))))
 
-   ;; Keep the crossover population configurable; 120 is the C++ default.
-    (let*
-      (
-       ($nToMake (min $nNewInstances (param hcCrossoverPopSize)))
-
-       ($newInstances1 (crossTopOne $demeSpace (+ (/ $nToMake 3) (% $nToMake 3)) $sampleStart $sampleSize $centerInst))
-       ($newInstances2 (crossTopTwo $demeSpace (/ $nToMake 3) $sampleStart $sampleSize $centerInst))
-       ($newInstances3 (crossTopThree $demeSpace (/ $nToMake 3) $sampleStart $sampleSize $centerInst))
-      )
-      (mergeOffspring $demeSpace $newInstances1 $newInstances2 $newInstances3)
-)
- )
+;; Share the same scored parents across all three simplex operators.
+;; $parents -- Previous sample, including parents scored in earlier iterations.
+;; $nNewInstances -- Maximum number of offspring.
+;; $centerInst -- Center from which the parents were generated.
+;; Returns: All offspring in simplex order, before duplicate removal.
+(= (crossover $parents $nNewInstances $centerInst)
+   (let* (($nToMake (min $nNewInstances (param hcCrossoverPopSize)))
+          ;; Classic gives the remainder to the one-simplex operator.
+          ($share (int (/ $nToMake 3)))
+          ($one (crossTopOne $parents (+ $share (% $nToMake 3)) $centerInst))
+          ($two (crossTopTwo $parents $share $centerInst))
+          ($three (crossTopThree $parents $share $centerInst)))
+     (List.concat $one (List.concat $two $three))))
 
 ;; Raw fitness is tracked independently from the penalized center score.
 (= (bestRawScore $scoredInstances)
@@ -434,18 +453,20 @@
           ($instances (getDemeInstances $demeSpace))
          )
      (seedTreeScoreCache $instances $rep $id (prepareScoringContext $context) ())))
-;; crossover for feature selection
-;; (: crossoverFs (-> Number Number Number Number Instance DemeSpace ((InstanceSet $a) Number)))
+;; Return a feature-selection population without changing the caller's stored rows.
+;; $size -- Population size before the step.
+;; $nNewInstances -- Requested offspring count.
+;; $sampleStart -- Start of the previous sample.
+;; $sampleSize -- Number of parents.
+;; $centerInst -- Center used to generate the sample.
+;; $demeSpace -- Deme containing scored feature masks.
+;; Returns: Updated instance set and number of fresh masks.
 (= (crossoverFs $size $nNewInstances $sampleStart $sampleSize $centerInst $demeSpace)
-   (let* (
-          ($before (getDemeInstances $demeSpace))
-          ($updated
-            (crossTopOneFs
-              $demeSpace $nNewInstances
-              $sampleStart $sampleSize $centerInst))
-          ((mkSInstSet $after) $updated)
-         )
-     ($updated (- (List.length $after) (List.length $before)))))
+   (let* (($before (getDemeInstances $demeSpace))
+          ($parents (sampleWindow $before $sampleStart $sampleSize))
+          ($offspring (crossTopOneFs $parents $nNewInstances $centerInst))
+          ($fresh (uniqueUnseenScoredInstances $offspring $before)))
+     ((mkSInstSet (List.concat $before $fresh)) (size-atom $fresh))))
 
 ;; (: returnBest (-> (ScoredInstance Number) (ScoredInstance Number) (ScoredInstance Number)))
 (= (returnBest (mkSInst $inst1) (mkSInst $inst2)) (returnBest < (mkSInst $inst1) (mkSInst $inst2)) )
@@ -540,7 +561,7 @@
                         $centerInst
                         ()
                         estimateNeighborhood crossover
-                        sampleNewInstances transform)))
+                        sampleNeighborhood transform)))
       ((mkParams applyMutualInformationBasedScore)
         (let*
           (
@@ -559,8 +580,8 @@
               ($labels $rows () ())
               $centerInst
               $fsHyperparams
-              estimateNeighborhoodFs crossoverFs
-              sampleNewInstancesFs transformFs
+              estimateNeighborhoodFs crossTopOneFs
+              sampleNeighborhoodFs transformFs
           )))
       ((mkParams applyActionBasedScore)
         (let*
@@ -581,7 +602,7 @@
                         $centerInst
                         ()
                         estimateNeighborhood crossover
-                        sampleNewInstances transform)))
+                        sampleNeighborhood transform)))
     )))
 
 (= (hillClimbing ($maxDist $minXoverNeighbors $bestPossibleScore) ;; Constant parameters
@@ -621,7 +642,9 @@
           (if (< $configuredLimit 0)
               (pow-math 10 18)
               $configuredLimit))
-        ($nNewNeighbors (nNewInstances $d $maxEvals $currentNInstances $totalNNeighbors))
+        ($continuous (case $size (((mkFieldSchema $fields) True) ($other False))))
+        ($nNewNeighbors (if (and $continuous (>= $currentNInstances $maxEvals)) 0
+                            (nNewInstances $d $maxEvals $currentNInstances $totalNNeighbors)))
 
         ;; Evaluation count and population index are different quantities.
         ($currentDemeSize
@@ -645,26 +668,27 @@
           (if $progressEnabled
               (println! ($totalNNeighbors : $nNewNeighbors : $d))
               ()))
-        (($updatedInstSet $newInstances)
+        ;; Classic samples parents from the entire previous batch. Resolve their scores only on crossover.
+        ($proposals
           (if $xOver
-              ;; Cross the previous sample relative to the center from which it was generated.
-              ($crossoverFunction $currentDemeSize $nNewNeighbors $prevStart $prevSize $prevCenter $demeSpace)
-              ;; Only the feature-selection arm has an empty $size.
-              (if (== $size ())
-                  ($samplingFunction $totalNNeighbors $nNewNeighbors $centerInst (mkITable $rowOCoeff $neighborhood) $demeSpace $d)
-                  (let $result ($samplingFunction $totalNNeighbors $nNewNeighbors $centerInst $demeSpace $d)
-                    ;; (trace! ("Result: " $result)
-                    $result
-                    ;; )
-                    ))))
-        ;; ($_ (println! (New POASet: $newPOA)))
-        ;; ($_ (println! (New rep: $rep)))
-        ;; ($_ (println! (New Inst: $newInstances at Distance: $d)))
-        ;; ($exprList (let (mkSInstSet $list) $updatedInstSet (List.listToExpr $list)))
-        ;; ($bmr (map-atom $exprList $inst (let (mkSInst $x) $inst (println! (Inst: (List.listToExpr (second (Pair.first $x))) Tree: (preOrder (getCandidate $rep (Pair.first $x))))))))
-        ;; ($_ (println! ""))
-        ;; ($_ (println! (Newinstances: $updatedInstSet)))
-        ;; ($_ (println! ""))
+              (let* (($parents (sampleWindow (getDemeInstances $demeSpace) $prevStart $prevSize))
+                     ($offspring ($crossoverFunction $parents $nNewNeighbors $prevCenter)))
+                (if $continuous (canonicalizeOffspring $size $offspring) $offspring))
+              (case $size
+                ((() ($samplingFunction $totalNNeighbors $nNewNeighbors $centerInst
+                                        (mkITable $rowOCoeff $neighborhood) $d))
+                 ((mkFieldSchema $fields)
+                  ($samplingFunction $totalNNeighbors $nNewNeighbors $centerInst $size $demeSpace $d))
+                 ($other ($samplingFunction $totalNNeighbors $nNewNeighbors $centerInst $demeSpace $d))))))
+        ;; Store each vector once. Filtering changes the scoring queue, never the next parent pool.
+        (($updatedInstSet $freshCount) (appendNewInstances $demeSpace $proposals))
+        ($sampleSize (size-atom $proposals))
+        ;; An entirely fresh sample occupies one range. Otherwise keep this batch's instance keys in draw order.
+        ;; At center (2 1), crossover needs (2 2) and (2 0) from earlier steps alongside the new (1 1).
+        ;; Only the next iteration reads these keys. The deme still stores one row per instance.
+        ($sampleStart (if (or (== $freshCount $sampleSize) (not (param hcCrossover)))
+                          $currentDemeSize
+                          (mkSample (List.map getInst $proposals))))
         ;; deconstruct the hyper params for fs function
         (($miConfi $prePenalty $preMinActivation $preMaxActivation $prePositive $scorerType) (if (== () $fsHyperparams) (() () () () () ()) $fsHyperparams))
 
@@ -733,7 +757,7 @@
                                                 $nextCenterInst
                                                 $fsHyperparams
                                                 $estimateFunction $crossoverFunction $samplingFunction $transformFunction)
-                                  ($nextCenterInst $demeSpace ((and $xOver (not $hasImproved)) $lastChance $hasImproved $centerInst $currentDemeSize $newInstances $nextBestSscore $nextBestScore $updatedEvalCount $nextDistance $i))))
+                                  ($nextCenterInst $demeSpace ((and $xOver (not $hasImproved)) $lastChance $hasImproved $centerInst $sampleStart $sampleSize $nextBestSscore $nextBestScore $updatedEvalCount $nextDistance $i))))
         (($newCenter $demeSpace ($newXover $newLastChance $newHasImproved $newPrevCenter $newPrevStart $newPrevSize $newBestSscore $nextNewBestScore $newCurrentNInstance $newDistance $newI)) $hillStepResult)
 
         ;; Termination check compares against the scalar `$bestPossibleScore`,

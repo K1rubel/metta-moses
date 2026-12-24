@@ -336,11 +336,21 @@
 ;; Returns:
 ;;   (InstanceSet Number) - Updated instance set and the number of genuinely new instances added.
 (= (sampleNewInstances $totalNeighbors $numNewInstances $centerInst $demeSpace $dist)
+   (appendNewInstances $demeSpace
+     (sampleNeighborhood $totalNeighbors $numNewInstances $centerInst $demeSpace $dist)))
+
+;; Generate the complete discrete sample before checking which rows already have scores.
+;; $totalNeighbors -- Neighborhood size estimate.
+;; $numNewInstances -- Maximum number of proposals.
+;; $centerInst -- Current settings.
+;; $demeSpace -- Source of the discrete knob map.
+;; $dist -- Search distance.
+;; Returns: Proposals in generation order with placeholder scores.
+(= (sampleNeighborhood $totalNeighbors $numNewInstances $centerInst $demeSpace $dist)
    (let*
      (
        ((mkRep $kbMp $tree) (getDemeRep $demeSpace))
        ((mkKbMap (mkDscMp $disc)) $kbMp)
-       ($instList (getDemeInstances $demeSpace))
        ($updatedTotalNeighbors
          (if (> (* 2 $numNewInstances) $totalNeighbors)
              (countNeighborhood $kbMp $centerInst $dist $numNewInstances)
@@ -349,30 +359,28 @@
          (if (< $numNewInstances $updatedTotalNeighbors)
              (sampleFromNeighborhood $numNewInstances $dist $kbMp $centerInst)
              (generateAllInNeighborhoodForDisc (mkDscMp $disc) $centerInst $dist)))
-       ($scoredNewInstances (List.map initInstScore $newInstances))
-       ;; A sampled vector can be repeated or can already be present in the deme.
-       ;; Preserve sampling order, append only genuinely new vectors, and return
-       ;; the number of rows that can require a scorer call.
-       ($freshInstances
-         (uniqueUnseenScoredInstances $scoredNewInstances $instList))
-       ($updatedInstList (List.concat $instList $freshInstances))
-       ($actualNewInstances (List.length $freshInstances))
-       ($_stored (setDemeInstances $demeSpace $updatedInstList))
      )
-     ((mkSInstSet $updatedInstList) $actualNewInstances)))
+     (List.map initInstScore $newInstances)))
 
-;; Remove duplicate sampled rows and rows whose instances are already present
-;; in the deme, preserving the first occurrence and its sample order.
-(= (uniqueUnseenScoredInstances $sampledRows $existingRows)
-   (let*
-     (
-       ($existingInstances (map-atom $existingRows $row (removeInstScore $row)))
-       ($uniqueSampledRows (unique-atom $sampledRows))
-     )
-     (filter-atom $uniqueSampledRows $row
-       (not
-         (once
-           (is-member (removeInstScore $row) $existingInstances))))))
+;; Enumerate only when the requested budget could cover the neighborhood.
+;; $estimate -- Estimated size of this neighborhood.
+;; $limit -- Remaining allowance for new instances.
+;; $center -- Canonical instance from the optimizer.
+;; $fields -- Validated field rows shared by all iterations.
+;; $demeSpace -- Source of the continuous knob map.
+;; $dist -- Exact distance to explore.
+;; Returns: Proposals in generation order, including previous visits.
+(= (sampleNeighborhood $estimate $limit (mkInst $values) (mkFieldSchema $fields) $demeSpace $dist)
+   (let* (((mkRep (mkKbMap (mkContinMp $entries)) $tree) (getDemeRep $demeSpace))
+          ;; One extra row distinguishes a complete neighborhood from a truncated prefix.
+          ($enumerate (> (* 2 $limit) $estimate))
+          ($rows (if $enumerate (varyContinKnobs $fields $values $dist True (+ $limit 1)) ()))
+          ($neighbors
+            (if (and $enumerate (<= (size-atom $rows) $limit)) $rows
+                ;; Sampling needs a different knob for each move.
+                (if (or (<= $limit 0) (> $dist (size-atom $entries))) ()
+                    (sampleFromNeighborhood $limit $dist (mkKbMap (mkContinMp $entries)) (mkInst $values))))))
+     (List.map initInstScore $neighbors)))
 
 ;; Similar to sampleNewInstances above, but for feature selection.
 ;; It uses countNeighborhoodFs, sampleFromNeighborhoodFs and initInstScoreFs.
@@ -380,9 +388,19 @@
 
 ;; (: sampleNewInstancesFs (-> Number Number Instance (ITable Bool) DemeSpace Number ((InstanceSet $a) Number)))
 (= (sampleNewInstancesFs $totalNeighbors $numNewInstances $centerInst $itable $demeSpace $dist)
+   (appendNewInstances $demeSpace
+     (sampleNeighborhoodFs $totalNeighbors $numNewInstances $centerInst $itable $dist)))
+
+;; Generate feature selections before the shared optimizer filters previously scored choices.
+;; $totalNeighbors -- Neighborhood size estimate.
+;; $numNewInstances -- Maximum number of proposals.
+;; $centerInst -- Current feature mask.
+;; $itable -- Table of candidate features.
+;; $dist -- Number of bits to change.
+;; Returns: Proposed feature masks with initial scores.
+(= (sampleNeighborhoodFs $totalNeighbors $numNewInstances $centerInst $itable $dist)
    (let*
      (
-       ($instList (getDemeInstances $demeSpace))
        ($updatedTotalNeighbors
          (if (> (* 2 $numNewInstances) $totalNeighbors)
              (countNeighborhoodFs $centerInst $dist $numNewInstances)
@@ -391,14 +409,5 @@
          (if (< $numNewInstances $updatedTotalNeighbors)
              (sampleFromNeighborhoodFs $numNewInstances $dist $itable $centerInst)
              (generateAllInNeighborhood (mkMultip 2) $centerInst $dist)))
-       ($scoredNewInstances (List.map initInstScoreFs $newInstances))
-       ;; Feature-selection populations obey the same append-only contract:
-       ;; retain old rows, discard duplicate vectors, and count only fresh suffix
-       ;; rows that the mutual-information scorer will actually receive.
-       ($freshInstances
-         (uniqueUnseenScoredInstances $scoredNewInstances $instList))
-       ($updatedInstList (List.concat $instList $freshInstances))
-       ($actualNewInstances (List.length $freshInstances))
-       ($_stored (setDemeInstances $demeSpace $updatedInstList))
      )
-     ((mkSInstSet $updatedInstList) $actualNewInstances)))
+     (List.map initInstScoreFs $newInstances)))
