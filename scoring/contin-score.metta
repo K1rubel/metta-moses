@@ -23,14 +23,21 @@
 ;; Returns: The composite score or the first scoring error.
 (= (continScoreTree $tree $table $loss $coefficient)
    (case (continBscore $tree (mkContinCtx $table $loss $coefficient))
-     ((($total (mkBScore $rows))
-       (let* (($cost (continTreeComplexity $tree))
-              ($raw (toScore $total))
-              ($coef (toScore $coefficient))
-              ($penalty (toScore (py-call (operator.mul $cost $coef))))
-              ($net (toScore (py-call (operator.sub $raw $penalty)))))
-         (mkCscore $raw $cost $penalty 0.0 $net)))
+     ((($total (mkBScore $rows)) (continCompositeScore $tree $total $coefficient))
       ($error $error))))
+
+;; Reuse the behavioral total when the initial exemplar also needs the row scores.
+;; $tree -- Evaluated regression tree.
+;; $total -- Sum of the negative row errors.
+;; $coefficient -- Complexity penalty per unit.
+;; Returns: The composite score with classic score_t rounding.
+(= (continCompositeScore $tree $total $coefficient)
+   (let* (($cost (continTreeComplexity $tree))
+          ($raw (toScore $total))
+          ($coef (toScore $coefficient))
+          ($penalty (toScore (py-call (operator.mul $cost $coef))))
+          ($net (toScore (py-call (operator.sub $raw $penalty)))))
+     (mkCscore $raw $cost $penalty 0.0 $net)))
 
 ;; Split the fixed table once, as classic contin_bscore stores its inputs and targets separately.
 ;; $table -- Raw table with the target last, prepared data or a loader error.
