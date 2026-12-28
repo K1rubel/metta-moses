@@ -57,6 +57,9 @@
    (let* (
           ($_blank1 (println! ""))
           ($_title (println! "MOSES MeTTa hyperparameters (override with --name=value):"))
+          ($_linear (println! "--problem=linear fits an affine expression. --problem=sr runs symbolic regression."))
+          ($_csv (println! "Use --inputFile=data.csv --targetFeature=y for numeric data. The last column is the default target."))
+          ($_loss (println! "Choose --continErrorType=squared_error or --continErrorType=abs_error."))
           ($_blank2 (println! ""))
           ;; collapse so the match's println! side effects fire for every
           ;; atom; the resulting list of `true`s is discarded.

@@ -36,6 +36,27 @@ That's a complete run — solve the 3-bit parity problem with default
 settings (50 generations, 1 deme, hill-climbing optimizer, no feature
 selection).
 
+### Continuous regression
+
+Use `linear` for affine regression or `sr` for nonlinear symbolic regression.
+Without a CSV, the demos fit `2*x + 1` and `x + x*x` respectively.
+
+```sh
+./PeTTa/run.sh moses.metta -s --problem=linear --maxGen=1 --maxEvals=80
+./PeTTa/run.sh moses.metta -s --problem=sr --maxGen=1 --maxEvals=80
+./PeTTa/run.sh moses.metta -s --problem=linear --inputFile=scoring/test/fixtures/regression.csv --targetFeature=target
+```
+
+Use a header and finite numeric cells. The last column is the target unless you set `--targetFeature`.
+The shared CSV loader infers Boolean columns from integer zeros and ones. Regression requires numeric columns.
+Write binary values as `0.0` and `1.0` to keep the column numeric.
+Scripts can supply a column-major `continTable` with the target last. Choose one input source per run.
+
+The default loss is `squared_error`. Set `--continErrorType=abs_error` for absolute error.
+MOSES maximizes the negative sum of errors. The default raw score target is zero.
+The complexity penalty uses the reciprocal of a positive `--complexityRatio`. A nonpositive ratio disables the penalty.
+The seed predicts zero. Set `--maxGen=0` to inspect its score before optimization.
+
 ### hyperparameters
 
 `--help` prints every registered hyperparameter together with its

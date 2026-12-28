@@ -6,6 +6,8 @@
 ;;  Invocation ($PETTA is the path to PeTTa's run.sh):
 ;;
 ;;      sh "$PETTA" moses.metta -s --problem=parity3
+;;      sh "$PETTA" moses.metta -s --problem=linear
+;;      sh "$PETTA" moses.metta -s --problem=sr --inputFile=data.csv --targetFeature=y
 ;;      sh "$PETTA" moses.metta -s \
 ;;          --problem=mux3 --maxGen=10 --nDeme=2 \
 ;;          --fsAlgo=smd --optAlgo=hc --capCoef=80
