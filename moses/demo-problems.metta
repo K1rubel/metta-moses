@@ -89,6 +89,53 @@
 ;; terminate via `maxGen`.
 (= (getBestPossibleScore) 0)
 
+;; Regression examples from the original port use x = -2 through 2.
+;; The affine target is 2*x + 1. Classic simple_symbolic_regression of order two gives x + x*x.
+;; $example -- Built-in table for the selected problem.
+;; Returns: A numeric table with the target last, or a configuration or CSV error.
+(= (resolveContinTable $example)
+   (let* (($path (param inputFile))
+          ($table (param continTable)))
+     (if (== $path "")
+         (if (== $table ()) $example $table)
+         (if (== $table ())
+             (parse (py-call (csv_helper.load_table_result $path (param targetFeature))))
+             (mkCEvalError "BothContinuousCSVAndInMemoryTableConfigured")))))
+
+;; Score the zero seed once, before the shared run starts counting deme evaluations.
+;; Classic metapopulation.cc:70 stores both scores. Zero represents the empty sum in MeTTa.
+;; $table -- Regression table or an input error.
+;; $coefficient -- Penalty per unit of complexity.
+;; $target -- Raw score that ends the search.
+;; Returns: The run context, initial population and target, or a scoring error.
+(= (initializeContinRun $table $coefficient $target)
+   (let* (($context (mkContinCtx (prepareContinTable $table) (param continErrorType) $coefficient))
+          ($tree (continLeafTree 0.0)))
+     (case (continBscore $tree $context)
+       ((($total (mkBScore $rows))
+         (let $score (continCompositeScore $tree $total $coefficient)
+           ($context ((mkExemplar $tree (mkDemeId "1") $score (mkBScore $rows))) $target)))
+        ($error $error)))))
+
+;; Check settings before representation building can silently skip an invalid deme.
+;; $example -- Default observations when the caller supplies no table.
+;; Returns: The shared problem triple or the first input error.
+(= (continProblemContext $example)
+   (let* (($ratio (param complexityRatio))
+          ($best (param bestScore))
+          ($target (if (== $best ()) (getBestPossibleScore) $best))
+          ($limitsValid (and (and (isFiniteNatural (param maxGen)) (isFiniteNatural (param nDeme)))
+                             (and (isFiniteInteger (param maxEvals)) (isFiniteInteger (param seed)))))
+          ($scoresValid (and (and (isFiniteNumber $ratio) (isFiniteNumber $target))
+                             (isFiniteNumber (param continMinImprovement)))))
+     (if (not (isContinSpecValid (defaultContinSpec 0.0)))
+         (mkCEvalError "InvalidContinSpec")
+         (if (not $limitsValid)
+             (mkCEvalError "InvalidContinuousRunLimits")
+             (if $scoresValid
+                 (initializeContinRun (resolveContinTable $example) (getComplexityCoef $ratio) $target)
+                 (mkCEvalError "Expected finite complexityRatio, bestScore and continMinImprovement"))))))
+
 ;; Return the ITable to evolve against. If --inputFile is set, load it from
 ;; a CSV via the Python helper; otherwise dispatch to the demo problem
 ;; function whose name is in (param problem).
@@ -181,7 +228,7 @@
 ;; that the shared runMoses entry point requires.
 ;;
 ;; `context` is the domain-specific value threaded through expand-deme.metta's
-;; polymorphic dispatch (mkActionCtx for action domains; the
+;; polymorphic dispatch (mkActionCtx for actions, mkContinCtx for regression and the
 ;; (False $fsAlgo $bscore $itable) tuple for Boolean/CSV domains).
 ;; `metaPop` is the singleton ordered-set seed exemplar for this run.
 ;; `bestPossibleScore` is the raw-score termination target.
@@ -203,7 +250,9 @@
 
 (= (problemContext)
    (case (param problem)
-     ((ant
+     ((linear (continProblemContext (mkITable ((-2.0 -1.0 0.0 1.0 2.0) (-3.0 -1.0 1.0 3.0 5.0)) (x y))))
+      (sr (continProblemContext (mkITable ((-2.0 -1.0 0.0 1.0 2.0) (2.0 0.0 0.0 2.0 6.0)) (x y))))
+      (ant
         (let* (
                ($_        (configureAntActionParams))
                ($nTrials  (param nTrials))
@@ -294,7 +343,13 @@
         ;; may invoke any scorer that depends on it.
         ($_  (set-param genCount $maxGen))
 
-        (($context $metaPop $bestPossibleScore) ($problemContext))
+        ;; Handle errors before matching the triple. PeTTa can otherwise skip the error branch.
+        ($inputs (case ($problemContext)
+                   (((mkCEvalError $reason)
+                     (let $_error (println! (ContinuousError $reason))
+                       (callPredicate (Predicate (halt 1)))))
+                    ($triple $triple))))
+        (($context $metaPop $bestPossibleScore) $inputs)
         ($_ (println! (BestPossibleScore: $bestPossibleScore)))
 
         ;; The scoring context is the only domain-specific input: selection,

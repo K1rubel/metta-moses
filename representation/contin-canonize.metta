@@ -37,7 +37,7 @@
               ($terms (map-atom $features $label (multAdd (continLeafTree $label))))
               ($args (mkTree (mkNode c_add) $terms))
               ($unary (map-atom $functions $op (multAdd (mkTree (mkNode $op) ($args)))))
-              ($settings ((param linearRegression) (List.concat $unary $terms))))
+              ($settings ((isLinearRegression) (List.concat $unary $terms))))
          (continCanonize $tree $settings (operatorAllowed c_div $ignored)))
        (mkCEvalError "InvalidTree")))
 

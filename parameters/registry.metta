@@ -29,9 +29,18 @@
          )
         $newVal))
 
+;; Select the regression mode without changing the configuration for later runs.
+;; Classic demo-problems.cc:260 forces nonlinear search for symbolic regression.
+;; Returns: The mode of the named problem or the configured mode for direct calls.
+(= (isLinearRegression)
+   (case (param problem)
+     ((linear True)
+      (sr False)
+      ($other (param linearRegression)))))
+
 ;; Apply the same exclusions to canonicalization and reduction as classic problem-params.cc.
 ;; Returns: Explicit exclusions plus the four nonlinear operators in linear regression mode.
 (= (continIgnoreOps)
-   (if (param linearRegression)
+   (if (isLinearRegression)
        (union-atom (quote (c_div c_sin c_log c_exp)) (param ignoreOps))
        (param ignoreOps)))

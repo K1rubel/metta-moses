@@ -33,11 +33,9 @@
 !(add-atom &params (maxGen   50))
 !(add-atom &params (nDeme    1))
 
-;; ---- Input table (boolean CSV path) ----
-;; inputFile: filesystem path to a CSV with boolean-valued columns. When
-;;   non-empty, (moses) loads the table from this file instead of
-;;   dispatching to the demo problem function named by `problem`.
-;;   Accepted cell formats: True/False, 1/0, yes/no, t/f (case-insensitive).
+;; ---- Input table ----
+;; inputFile replaces the demo table. The linear and sr problems read numeric columns.
+;; Boolean problems accept True/False, 1/0, yes/no and t/f (case-insensitive).
 ;; targetFeature: name of the output column. Empty -> last column.
 ;; Best-possible raw score is 0 for clean (non-noisy) data; noisy tables
 ;; (duplicate input rows with conflicting outputs) will terminate via
@@ -94,6 +92,12 @@
 ;; Continuous reduction uses c_div, c_exp, c_log and c_sin to select the classic rewrites.
 !(add-atom &params (ignoreOps ()))
 
+;; Use a column-major mkITable in scripts. The last column holds the target.
+;; With no table or CSV, linear and sr use their built-in examples.
+!(add-atom &params (continTable ()))
+;; Classic table-problems.cc:515 uses squared error unless absolute error is requested.
+!(add-atom &params (continErrorType squared_error))
+
 ;; Classic problem-params.cc:288 defaults to nonlinear regression.
 !(add-atom &params (linearRegression False))
 
@@ -135,8 +139,8 @@
 
 ;; ---- Deme expansion ----
 !(add-atom &params (maxCandOutput 10))
-;; maxEvals is the complete-run budget of actual new scorer calls, including
-;; initialization. Zero disables expansion; a negative value is unlimited.
+;; Classic local_moses.cc:79 counts evaluations during deme optimization.
+;; Seed setup is free. Zero disables expansion. A negative value is unlimited.
 !(add-atom &params (maxEvals 25000))
 ;; nEval currently limits retained merge candidates. Despite its historical
 ;; name, it is not an evaluator-call budget and must not be conflated with
